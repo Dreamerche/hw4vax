@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>Runner</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
+
+    <script type="importmap">
+          {
+            "imports": {
+              "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+              "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+              "vax": "https://boytchev.github.io/CourseVAX/lib/vax.js"
+            }
+          }
+        </script>
+</head>
+
+<body>
+    <script type="module">
+        import * as THREE from "three";
+        import * as VAX from "vax";
+
+        VAX.init(animate);
+
+        VAX.renderer.shadowMap.enabled = true;
+        VAX.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+        VAX.scene.background = new THREE.Color(0x333333);
+        VAX.camera.position.set(25, 15, 90);
+        VAX.camera.lookAt(0, 5, 0);
+
+        VAX.scene.add(new THREE.AmbientLight(0xffffff, 0.4));
+
+        var dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
+        dirLight.position.set(20, 40, 30);
+        dirLight.castShadow = true;
+
+        dirLight.shadow.mapSize.width = 2048;
+        dirLight.shadow.mapSize.height = 2048;
+        dirLight.shadow.camera.left = -50;
+        dirLight.shadow.camera.right = 50;
+        dirLight.shadow.camera.top = 50;
+        dirLight.shadow.camera.bottom = -50;
+
+        VAX.scene.add(dirLight);
+
+        var ground = new THREE.Mesh(
+            new THREE.PlaneGeometry(2000, 2000),
+            new THREE.MeshPhongMaterial({ color: 0xffffff, side: THREE.DoubleSide })
+        );
+        ground.rotation.x = -Math.PI / 2;
+        ground.position.y = -28;
+        ground.receiveShadow = true;
+        VAX.scene.add(ground);
+
+        var bones = [];
+        var pelvis = new THREE.Bone(); pelvis.position.y = 0;
+        var spine = new THREE.Bone(); spine.position.y = 10;
+        var headBone = new THREE.Bone(); headBone.position.y = 12;
+
+        pelvis.add(spine); spine.add(headBone);
+        bones.push(pelvis, spine, headBone);
+
+        var armL = new THREE.Bone(); armL.position.set(9, 4, 0); var foreArmL = new THREE.Bone(); foreArmL.position.y = -12; spine.add(armL); armL.add(foreArmL); bones.push(armL, foreArmL);
+        var armR = new THREE.Bone(); armR.position.set(-9, 4, 0); var foreArmR = new THREE.Bone(); foreArmR.position.y = -12; spine.add(armR); armR.add(foreArmR); bones.push(armR, foreArmR);
+        var hipL = new THREE.Bone(); hipL.position.set(5, -2, 0); var kneeL = new THREE.Bone(); kneeL.position.y = -14; var ankleL = new THREE.Bone(); ankleL.position.y = -14; pelvis.add(hipL); hipL.add(kneeL); kneeL.add(ankleL); bones.push(hipL, kneeL, ankleL);
+        var hipR = new THREE.Bone(); hipR.position.set(-5, -2, 0); var kneeR = new THREE.Bone(); kneeR.position.y = -14; var ankleR = new THREE.Bone(); ankleR.position.y = -14; pelvis.add(hipR); hipR.add(kneeR); kneeR.add(ankleR); bones.push(hipR, kneeR, ankleR);
+
+        var skeleton = new THREE.Skeleton(bones);
+
+        var finalPos = [], finalNorms = [], finalSkinIndices = [], finalSkinWeights = [];
+
+        function pushGeometry(geo, boneIndexOrIndices, isSoftLeg, legParams) {
+            var nonIndexedGeo = geo.toNonIndexed();
+            var pos = nonIndexedGeo.getAttribute('position');
+            var norm = nonIndexedGeo.getAttribute('normal');
+
+            for (var i = 0; i < pos.count; i++) {
+                finalPos.push(pos.getX(i), pos.getY(i), pos.getZ(i));
+                finalNorms.push(norm.getX(i), norm.getY(i), norm.getZ(i));
+
+                if (isSoftLeg) {
+                    var topY = legParams.offsetY + legParams.h / 2;
+                    var midY = legParams.offsetY;
+                    var bottomY = legParams.offsetY - legParams.h / 2;
+                    var y = pos.getY(i);
+                    var k = (y > midY) ? THREE.MathUtils.mapLinear(y, midY, topY, 0, 1) : THREE.MathUtils.mapLinear(y, bottomY, midY, 0, 1);
+                    k = THREE.MathUtils.clamp(k, 0, 1);
+
+                    if (y > midY) {
+                        finalSkinIndices.push(boneIndexOrIndices[0], boneIndexOrIndices[1], 0, 0);
+                        finalSkinWeights.push(k, 1 - k, 0, 0);
+                    } else {
+                        finalSkinIndices.push(boneIndexOrIndices[1], boneIndexOrIndices[2], 0, 0);
+                        finalSkinWeights.push(k, 1 - k, 0, 0);
+                    }
+                } else {
+                    finalSkinIndices.push(boneIndexOrIndices, 0, 0, 0);
+                    finalSkinWeights.push(1, 0, 0, 0);
+                }
+            }
+        }
+
+        var realHeadGeo = new THREE.BoxGeometry(30, 30, 30, 40, 40, 40);
+        var pos = realHeadGeo.getAttribute('position');
+        var vec = new THREE.Vector3();
+        for (var i = 0; i < pos.count; i++) {
+            vec.set(pos.getX(i), pos.getY(i), pos.getZ(i));
+            var dir = vec.clone().normalize();
+            let radius = 18 + 8 * dir.y + 4 * Math.sin(dir.y * Math.PI * 1.2);
+            dir.setLength(radius);
+            pos.setXYZ(i, dir.x, dir.y, dir.z);
+        }
+        realHeadGeo.computeVertexNormals();
+        realHeadGeo.scale(0.25, 0.25, 0.25);
+        realHeadGeo.translate(0, 26, 0);
+        pushGeometry(realHeadGeo, 2, false);
+
+        function createBalloonGeo(w, h, d, isSoft) {
+            var heightSegments = isSoft ? 64 : 32;
+            var geo = new THREE.SphereGeometry(0.5, 32, heightSegments);
+            geo.scale(w, h, d);
+            return geo;
+        }
+        function addRigidBalloon(w, h, d, boneIdx, x, y, z) {
+            var g = createBalloonGeo(w, h, d, false);
+            g.translate(x, y, z);
+            pushGeometry(g, boneIdx, false);
+        }
+        function addSoftLegBalloon(w, h, d, indices, x, y, z) {
+            var g = createBalloonGeo(w, h, d, true);
+            g.translate(x, y, z);
+            var params = { offsetY: y, h: h };
+            pushGeometry(g, indices, true, params);
+        }
+
+        addRigidBalloon(13, 10, 8, 0, 0, 5, 0);
+        addRigidBalloon(11, 12, 8, 1, 0, 16, 0);
+        addRigidBalloon(4.5, 12, 4.5, 3, 9, 10, 0);
+        addRigidBalloon(4, 12, 4, 4, 9, -2, 0);
+        addRigidBalloon(4.5, 12, 4.5, 5, -9, 10, 0);
+        addRigidBalloon(4, 12, 4, 6, -9, -2, 0);
+        addSoftLegBalloon(5.5, 28, 5.5, [7, 8, 9], 5, -16, 0);
+        addSoftLegBalloon(5.5, 28, 5.5, [10, 11, 12], -5, -16, 0);
+
+        var geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(finalPos, 3));
+        geometry.setAttribute('normal', new THREE.Float32BufferAttribute(finalNorms, 3));
+        geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(finalSkinIndices, 4));
+        geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(finalSkinWeights, 4));
+
+        var material = new THREE.MeshPhongMaterial({
+            color: 'crimson',
+            shininess: 150,
+            specular: 0x444444,
+            side: THREE.DoubleSide,
+            flatShading: false
+        });
+
+        var mesh = new THREE.SkinnedMesh(geometry, material);
+        mesh.add(bones[0]);
+        mesh.bind(skeleton);
+        mesh.frustumCulled = false;
+
+        mesh.castShadow = true;
+
+        VAX.scene.add(mesh);
+
+        var boxPos = new THREE.Vector3(35, -20, 20);
+
+        var boxGeo = new THREE.BoxGeometry(16, 16, 16);
+        var deliveryBox = new THREE.Mesh(boxGeo, new THREE.MeshPhongMaterial({ color: 0x88ccff, transparent: true, opacity: 0.3, side: THREE.DoubleSide }));
+        deliveryBox.add(new THREE.LineSegments(new THREE.EdgesGeometry(boxGeo), new THREE.LineBasicMaterial({ color: 0xffffff })));
+        deliveryBox.position.copy(boxPos);
+
+        deliveryBox.castShadow = true;
+
+        VAX.scene.add(deliveryBox);
+
+        var flyingHeadGeo = new THREE.BoxGeometry(30, 30, 30, 40, 40, 40);
+
+        var ballPositions = [],
+            ballNormals = [],
+            pos = flyingHeadGeo.getAttribute('position'),
+            vec = new THREE.Vector3();
+
+        for (var i = 0; i < pos.count; i++) {
+            vec.set(pos.getX(i), pos.getY(i), pos.getZ(i));
+            vec.normalize();
+            ballNormals.push(vec.x, vec.y, vec.z);
+
+            let y = vec.y;
+            let radius = 18 + 8 * y + 4 * Math.sin(y * Math.PI * 1.2);
+            radius /= 3;
+            vec.setLength(radius);
+
+            ballPositions.push(vec.x, vec.y, vec.z);
+        }
+
+        flyingHeadGeo.morphAttributes.position = [new THREE.Float32BufferAttribute(ballPositions, 3)];
+        flyingHeadGeo.morphAttributes.normal = [new THREE.Float32BufferAttribute(ballNormals, 3)];
+
+        flyingHeadGeo.scale(0.25, 0.25, 0.25);
+
+        var floatingHead = new THREE.Mesh(flyingHeadGeo, material.clone());
+
+        floatingHead.castShadow = true;
+
+        VAX.scene.add(floatingHead);
+
+
+        //исках анимацията да е loop с това как човечето тича, оада, спуква си главата и после пак и пак кутията му дава нова глава
+        function animate(t) {
+
+            var T_RISE = 2;
+            var T_MOVE = 7;
+            var flightTargetPos = new THREE.Vector3(0, 30, 0);
+
+            if (t < T_RISE) {
+                headBone.scale.set(0.0001, 0.0001, 0.0001);
+                bones[0].position.y = 0;
+                bones[3].rotation.z = 0.5; bones[5].rotation.z = -0.5;
+
+                var k = t / T_RISE;
+                var heightK = Math.sin(k * Math.PI / 2);
+                floatingHead.position.set(boxPos.x, boxPos.y + heightK * 25 - 10, boxPos.z);
+                floatingHead.scale.set(1.8, 1.8, 1.8);
+
+                var morphK = 0;
+                if (k > 0.6) {
+                    morphK = THREE.MathUtils.mapLinear(k, 0.6, 1, 0, 1);
+                }
+
+                floatingHead.morphTargetInfluences[0] = morphK;
+
+            } else if (t < T_MOVE) {
+                headBone.scale.set(0.0001, 0.0001, 0.0001);
+
+                var k = (t - T_RISE) / (T_MOVE - T_RISE);
+                var smoothK = k * k * (3 - 2 * k);
+
+                var startFlightPos = new THREE.Vector3(boxPos.x, boxPos.y + 25, boxPos.z);
+                floatingHead.position.lerpVectors(startFlightPos, flightTargetPos, smoothK);
+
+                floatingHead.morphTargetInfluences[0] = 1;
+                floatingHead.scale.x *= 0.995;
+                floatingHead.scale.y *= 0.995;
+                floatingHead.scale.z *= 0.995;
+
+            } else {
+                floatingHead.visible = false;
+                deliveryBox.visible = false;
+                headBone.scale.set(1, 1, 1);
+
+                var runTime = t - T_MOVE;
+                var speed = runTime * 7;
+
+                mesh.rotation.y = runTime / 2;
+
+                bones[0].position.y = Math.sin(speed * 2) * 1;
+                bones[0].rotation.x = 0.2;
+                bones[0].rotation.z = Math.cos(speed) * 0.1;
+
+                bones[7].rotation.x = -Math.sin(speed) * 0.8;
+                bones[8].rotation.x = Math.abs(Math.cos(speed)) * 1.7 + 0.2;
+                bones[9].rotation.x = -0.3;
+
+                bones[10].rotation.x = -Math.sin(speed + Math.PI) * 0.8;
+                bones[11].rotation.x = Math.abs(Math.cos(speed + Math.PI)) * 1.7 + 0.2;
+                bones[12].rotation.x = -0.3;
+
+                bones[3].rotation.z = 0; bones[5].rotation.z = 0;
+                bones[3].rotation.x = Math.sin(speed + Math.PI) * 0.8;
+                bones[4].rotation.x = -1.5 + Math.sin(speed) * 0.2;
+                bones[5].rotation.x = Math.sin(speed) * 0.8;
+                bones[6].rotation.x = -1.5 + Math.sin(speed + Math.PI) * 0.2;
+            }
+        }
+    </script>
+</body>
+
+</html>
